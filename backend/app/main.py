@@ -15,7 +15,7 @@ from .security import current_uid
 
 app=FastAPI(title=settings.app_name,version="1.0.0",description="Electricity demand forecasting and energy analytics API")
 origins=[x.strip() for x in settings.cors_origins.split(",") if x.strip()]
-app.add_middleware(CORSMiddleware,allow_origins=origins or ["*"],allow_credentials=True,allow_methods=["*"],allow_headers=["*"])
+app.add_middleware(CORSMiddleware,allow_origins=origins or ["*"],allow_credentials=False,allow_methods=["*"],allow_headers=["*"])
 
 @app.on_event("startup")
 def startup():

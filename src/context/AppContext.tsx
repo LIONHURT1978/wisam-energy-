@@ -856,7 +856,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             testCount: Number(result.test_count ?? 0),
             metrics: { mae: Number(metrics.mae ?? 0), mse: Number(metrics.mse ?? 0), rmse: Number(metrics.rmse ?? 0), mape: Number(metrics.mape ?? 0), r2: Number(metrics.r2 ?? 0), zeroSkippedCount: Number(metrics.zero_skipped_count ?? 0) },
             valMetrics: { mae: Number(metrics.mae ?? 0), mse: Number(metrics.mse ?? 0), rmse: Number(metrics.rmse ?? 0), mape: Number(metrics.mape ?? 0), r2: Number(metrics.r2 ?? 0), zeroSkippedCount: Number(metrics.zero_skipped_count ?? 0) },
-            featureImportance: [],
+            featureImportance: Array.isArray(result.feature_importance) ? result.feature_importance.map((item: any) => ({ feature: String(item.feature), labelAr: String(item.feature), labelEn: String(item.feature), importance: Number(item.importance) })) : [],
             testPredictions: [],
             trainedAt: new Date().toISOString(),
             artifactRef: status.artifact_uri ?? '',

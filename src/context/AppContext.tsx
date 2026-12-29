@@ -380,16 +380,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           });
           setRealDatasets(loadedDs);
 
-          // Load records for first dataset if present
+          // PostgreSQL is the operational source of truth. Migrate legacy Firestore
+          // records once when the selected PostgreSQL dataset is still empty.
           if (loadedDs.length > 0) {
-            const recQ = query(
-              collection(db, 'datasets', loadedDs[0].id, 'records'),
-              where('ownerId', '==', user.uid),
-              limit(400)
-            );
-            const recSnap = await getDocs(recQ);
-            const loadedRecs = recSnap.docs.map((r) => r.data() as ConsumptionRecord);
-            setRealRecords(loadedRecs);
+            try {
+              const apiRecords = await fetchEnergyRecords(user, loadedDs[0].id);
+              if (apiRecords.length > 0) {
+                setRealRecords(apiRecords);
+              } else {
+                const recQ = query(
+                  collection(db, 'datasets', loadedDs[0].id, 'records'),
+                  where('ownerId', '==', user.uid),
+                  limit(400)
+                );
+                const recSnap = await getDocs(recQ);
+                const legacy = recSnap.docs.map((r) => r.data() as ConsumptionRecord);
+                if (legacy.length > 0 && user.emailVerified) {
+                  await bulkCreateEnergyRecords(user, legacy);
+                }
+                setRealRecords(legacy);
+              }
+            } catch (apiError) {
+              console.warn('PostgreSQL API unavailable; loading legacy Firestore records temporarily.', apiError);
+              const recQ = query(
+                collection(db, 'datasets', loadedDs[0].id, 'records'),
+                where('ownerId', '==', user.uid),
+                limit(400)
+              );
+              const recSnap = await getDocs(recQ);
+              setRealRecords(recSnap.docs.map((r) => r.data() as ConsumptionRecord));
+            }
           }
 
           // Load user's saved experiments

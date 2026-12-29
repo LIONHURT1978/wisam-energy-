@@ -44,7 +44,7 @@ import { DEMO_DATASET_META, generateTier1DemoDataset } from '../data/sampleDatas
 import { evaluateDataQuality } from '../utils/dataQuality.ts';
 import { generateForecast, trainModelPipeline } from '../ml/mlEngine.ts';
 import { evaluateSystemAlerts } from '../utils/analyticsEngine.ts';
-import { createEnergyRecord, updateEnergyRecord, deleteEnergyRecord, bulkCreateEnergyRecords, fetchEnergyRecords, queueEnergyTraining, getEnergyTraining, requestEnergyForecast } from '../lib/energyApi.ts';
+import { createEnergyRecord, updateEnergyRecord, deleteEnergyRecord, bulkCreateEnergyRecords, fetchEnergyRecords, queueEnergyTraining, getEnergyTraining, listEnergyTraining, requestEnergyForecast } from '../lib/energyApi.ts';
 
 interface AppContextValue {
   language: Language;
@@ -447,6 +447,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             };
           });
           setRealModels(loadedExps);
+          try {
+            const pythonRuns = await listEnergyTraining(user);
+            const pythonModels: TrainedModel[] = pythonRuns
+              .filter((run) => run.status === 'completed' && !!run.result)
+              .map((run) => {
+                const result = run.result as any;
+                const m = result.metrics ?? {};
+                return {
+                  id: run.id,
+                  datasetId: run.dataset_id,
+                  algorithm: run.algorithm as AlgorithmType,
+                  modelVersion: `python-${run.id.slice(0, 8)}`,
+                  tier: 'tier2_research' as OperatingTier,
+                  hyperparameters: {},
+                  trainPeriod: `${result.train_start ?? '-'} — ${result.train_end ?? '-'}`,
+                  valPeriod: 'Not separately evaluated',
+                  testPeriod: `${result.test_start ?? '-'} — ${result.test_end ?? '-'}`,
+                  trainCount: Number(result.train_count ?? 0),
+                  valCount: 0,
+                  testCount: Number(result.test_count ?? 0),
+                  metrics: { mae: Number(m.mae ?? 0), mse: Number(m.mse ?? 0), rmse: Number(m.rmse ?? 0), mape: Number(m.mape ?? 0), r2: Number(m.r2 ?? 0), zeroSkippedCount: Number(m.zero_skipped_count ?? 0) },
+                  valMetrics: { mae: Number(m.mae ?? 0), mse: Number(m.mse ?? 0), rmse: Number(m.rmse ?? 0), mape: Number(m.mape ?? 0), r2: Number(m.r2 ?? 0), zeroSkippedCount: Number(m.zero_skipped_count ?? 0) },
+                  featureImportance: Array.isArray(result.feature_importance) ? result.feature_importance.map((item: any) => ({ feature: String(item.feature), labelAr: String(item.feature), labelEn: String(item.feature), importance: Number(item.importance) })) : [],
+                  testPredictions: [],
+                  trainedAt: run.created_at,
+                  artifactRef: run.artifact_uri ?? '',
+                  residualStd: Number(result.residual_std ?? 0),
+                  featureNames: Array.isArray(result.feature_names) ? result.feature_names : [],
+                };
+              });
+            if (pythonModels.length) {
+              const pythonIds = new Set(pythonModels.map((model) => model.id));
+              setRealModels((prev) => [...pythonModels, ...prev.filter((model) => !pythonIds.has(model.id))]);
+            }
+          } catch (apiError) {
+            console.warn('Python ML training history unavailable.', apiError);
+          }
 
           // Load organizations if present
           const orgQ = query(collection(db, 'organizations'), where('ownerId', '==', user.uid), limit(25));

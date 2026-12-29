@@ -159,3 +159,8 @@ export function requestEnergyForecast(user: User, input: {
     user, "/api/v1/forecasts", { method: "POST", body: JSON.stringify(input) }
   );
 }
+
+
+export function listEnergyTraining(user: User) {
+  return request<Array<{ id: string; dataset_id: string; status: string; algorithm: string; result?: Record<string, unknown>; error?: string; artifact_uri?: string; created_at: string }>>(user, "/api/v1/training");
+}

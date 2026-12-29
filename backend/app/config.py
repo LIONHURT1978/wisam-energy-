@@ -3,7 +3,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     app_name: str = "WISAM ENERGY AI API"
     environment: str = "production"
-    database_url: str
+    database_url: str = "sqlite:///./wisam_energy_dev.db"
     cors_origins: str = "*"
     firebase_project_id: str | None = None
     firebase_service_account_json: str | None = None

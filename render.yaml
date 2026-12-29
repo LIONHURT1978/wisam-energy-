@@ -1,8 +1,8 @@
-databases:
-  - name: wisam-energy-db
-    databaseName: wisam_energy
-    user: wisam_energy_user
-    plan: basic-256mb
+# Free-tier deployment configuration.
+# PostgreSQL is hosted externally on a free tier (e.g. Supabase).
+# Render hosts only the static frontend and the free API service.
+# ML background worker is intentionally omitted; queued background training
+# requires a paid always-on worker or a redesign to run on-demand.
 
 services:
   - type: web
@@ -12,43 +12,14 @@ services:
     buildCommand: pip install -r requirements.txt
     startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
-    plan: starter
+    plan: free
     envVars:
       - key: DATABASE_URL
-        fromDatabase:
-          name: wisam-energy-db
-          property: connectionString
+        sync: false
       - key: ENVIRONMENT
         value: production
       - key: CORS_ORIGINS
         sync: false
-      - key: FIREBASE_PROJECT_ID
-        sync: false
-      - key: FIREBASE_SERVICE_ACCOUNT_JSON
-        sync: false
-      - key: S3_ENDPOINT_URL
-        sync: false
-      - key: S3_BUCKET
-        sync: false
-      - key: S3_ACCESS_KEY_ID
-        sync: false
-      - key: S3_SECRET_ACCESS_KEY
-        sync: false
-
-  - type: worker
-    name: wisam-energy-worker
-    runtime: python
-    rootDir: backend
-    buildCommand: pip install -r requirements.txt
-    startCommand: python -m app.worker
-    plan: starter
-    envVars:
-      - key: DATABASE_URL
-        fromDatabase:
-          name: wisam-energy-db
-          property: connectionString
-      - key: ENVIRONMENT
-        value: production
       - key: FIREBASE_PROJECT_ID
         sync: false
       - key: FIREBASE_SERVICE_ACCOUNT_JSON

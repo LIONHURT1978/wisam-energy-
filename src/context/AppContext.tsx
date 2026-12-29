@@ -92,7 +92,7 @@ interface AppContextValue {
     notes?: string;
   }) => Promise<TrainedModel>;
   forecast: ForecastResult | null;
-  runForecast: (horizon: ForecastHorizon, scope: ForecastTargetScope, targetValue: string, modelId?: string) => ForecastResult | null;
+  runForecast: (horizon: ForecastHorizon, scope: ForecastTargetScope, targetValue: string, modelId?: string) => Promise<ForecastResult | null>;
 
   // Research Lab
   researchProjects: ResearchProject[];
@@ -878,25 +878,71 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const runForecast = useCallback(
-    (horizon: ForecastHorizon, scope: ForecastTargetScope, targetValue: string, modelId?: string) => {
-      const targetModel =
-        models.find((m) => m.id === (modelId || selectedModelId)) ?? bestModel ?? models[0];
+    async (horizon: ForecastHorizon, scope: ForecastTargetScope, targetValue: string, modelId?: string) => {
+      const targetModel = models.find((m) => m.id === (modelId || selectedModelId)) ?? bestModel ?? models[0];
       if (!targetModel || records.length === 0) {
-        showToast(
-          'error',
-          language === 'ar'
-            ? 'يرجى تدريب نموذج واحد على الأقل وتوفر بيانات استهلاك قبل التنبؤ.'
-            : 'Please train at least one model with available data before forecasting.'
-        );
+        showToast('error', language === 'ar' ? 'يرجى تدريب نموذج واحد على الأقل وتوفر بيانات استهلاك قبل التنبؤ.' : 'Please train at least one model with available data before forecasting.');
         return null;
       }
-      const res = generateForecast({ model: targetModel, records, horizon, scope, targetValue });
-      if (tier === 'tier1_demo') setDemoForecast(res);
-      else setRealForecast(res);
-      logAction('run_forecast', 'forecast', `${targetModel.algorithm}_${horizon}`);
-      return res;
+      if (tier === 'tier1_demo') {
+        const res = generateForecast({ model: targetModel, records, horizon, scope, targetValue });
+        setDemoForecast(res);
+        logAction('run_forecast', 'forecast', \`\${targetModel.algorithm}_\${horizon}\`);
+        return res;
+      }
+      if (!firebaseUser || !targetModel.id.startsWith('')) {
+        showToast('error', language === 'ar' ? 'يرجى تسجيل الدخول لإجراء التنبؤ الفعلي.' : 'Sign in to run operational forecasts.');
+        return null;
+      }
+      if (targetModel.artifactRef.startsWith('firestore/')) {
+        showToast('error', language === 'ar' ? 'هذا نموذج قديم محفوظ في Firebase. أعد تدريبه باستخدام محرك Python ML قبل التنبؤ.' : 'This is a legacy Firebase model. Retrain it with the Python ML engine before forecasting.');
+        return null;
+      }
+      const hours: Record<ForecastHorizon, number> = { '24h': 24, '48h': 48, '7d': 168, '30d': 720, '3m': 2160, '6m': 4320, '12m': 8760 };
+      setIsBusy(true);
+      try {
+        const response = await requestEnergyForecast(firebaseUser, {
+          training_run_id: targetModel.id,
+          horizon_hours: hours[horizon],
+          scope,
+          target_value: targetValue,
+        });
+        const values = response.points.map((p, index) => ({
+          step: index + 1,
+          label: new Date(p.timestamp).toLocaleString(language === 'ar' ? 'ar-IQ' : 'en-US'),
+          predicted: p.predicted_kwh,
+          lower: p.lower_kwh,
+          upper: p.upper_kwh,
+        }));
+        const nums = values.map((p) => p.predicted);
+        const total = nums.reduce((sum, value) => sum + value, 0);
+        const res: ForecastResult = {
+          id: response.id,
+          modelId: targetModel.id,
+          algorithm: targetModel.algorithm,
+          horizon,
+          scope,
+          targetValue,
+          points: values,
+          totalExpectedKwh: total,
+          peakDemandKwh: Math.max(...nums),
+          minDemandKwh: Math.min(...nums),
+          avgDemandKwh: total / Math.max(1, nums.length),
+          metrics: targetModel.metrics,
+          uncertaintyNoteAr: 'نطاقات التنبؤ مشتقة من تباين أخطاء الاختبار للنموذج؛ وقد تتسع عدم اليقينية مع زيادة الأفق.',
+          uncertaintyNoteEn: 'Prediction intervals are derived from test residual variation; uncertainty generally grows with forecast horizon.',
+        };
+        setRealForecast(res);
+        logAction('run_forecast_python', 'forecast', \`\${targetModel.algorithm}_\${horizon}\`);
+        return res;
+      } catch (err) {
+        showToast('error', (err as Error).message);
+        return null;
+      } finally {
+        setIsBusy(false);
+      }
     },
-    [models, selectedModelId, bestModel, records, tier, logAction, showToast, language]
+    [models, selectedModelId, bestModel, records, tier, firebaseUser, logAction, showToast, language]
   );
 
   const saveResearchProject = useCallback(

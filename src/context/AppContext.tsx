@@ -678,7 +678,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (input: Omit<ConsumptionRecord, 'id' | 'datasetId' | 'createdAt'>) => {
       setIsBusy(true);
       try {
-        const recId = \`rec_\${Date.now()}_\${Math.floor(Math.random() * 1000)}\`;
+        const recId = `rec_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
         if (tier === 'tier1_demo') {
           const rec: ConsumptionRecord = { ...input, id: recId, datasetId: DEMO_DATASET_META.id, createdAt: new Date().toISOString() };
           setDemoRecords((prev) => [rec, ...prev]);
@@ -753,14 +753,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           await updateDoc(doc(db, 'datasets', dsId), { recordCount: tagged.length, qualityScore: qr.qualityScore, updatedAt: serverTimestamp() });
         }
         setImportHistory((prev) => [{
-          id: \`hist_\${Date.now()}\`, datasetId: tier === 'tier1_demo' ? DEMO_DATASET_META.id : activeDatasetId,
+          id: `hist_${Date.now()}`, datasetId: tier === 'tier1_demo' ? DEMO_DATASET_META.id : activeDatasetId,
           fileName: meta.fileName, sourceType: meta.sourceType, totalRows: rows.length,
           acceptedRows: qr.validRecords, flaggedRows: rows.length - qr.validRecords,
           qualityScore: qr.qualityScore, timestamp: new Date().toISOString(),
           actor: firebaseUser?.email ?? 'trial-session',
         }, ...prev]);
         logAction('import_bulk', 'dataset', meta.fileName);
-        showToast('success', language === 'ar' ? \`تم استيراد \${rows.length} سجل (جودة البيانات: \${qr.qualityScore}%).\` : \`Imported \${rows.length} records (quality: \${qr.qualityScore}%).\`);
+        showToast('success', language === 'ar' ? `تم استيراد ${rows.length} سجل (جودة البيانات: ${qr.qualityScore}%).` : `Imported ${rows.length} records (quality: ${qr.qualityScore}%).`);
       } catch (err) {
         showToast('error', (err as Error).message);
       } finally {
@@ -808,12 +808,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             id: queued.id,
             datasetId: dsId,
             algorithm: params.algorithm,
-            modelVersion: \`python-\${queued.id.slice(0, 8)}\`,
+            modelVersion: `python-${queued.id.slice(0, 8)}`,
             tier,
             hyperparameters: { nEstimators: params.nEstimators ?? 200, maxDepth: params.maxDepth ?? 8, learningRate: params.learningRate ?? 0.05 },
-            trainPeriod: \`\${result.train_start ?? '-'} — \${result.train_end ?? '-'}\`,
+            trainPeriod: `${result.train_start ?? '-'} — ${result.train_end ?? '-'}`,
             valPeriod: 'Not separately evaluated',
-            testPeriod: \`\${result.test_start ?? '-'} — \${result.test_end ?? '-'}\`,
+            testPeriod: `${result.test_start ?? '-'} — ${result.test_end ?? '-'}`,
             trainCount: Number(result.train_count ?? 0),
             valCount: 0,
             testCount: Number(result.test_count ?? 0),
@@ -830,7 +830,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setRealModels((prev) => [model, ...prev]);
           setSelectedModelId(model.id);
           logAction('train_model_python', 'experiment', model.id);
-          showToast('success', language === 'ar' ? \`اكتمل تدريب \${params.algorithm} عبر Python ML — RMSE=\${model.metrics.rmse.toFixed(3)}\` : \`Python ML training completed — RMSE=\${model.metrics.rmse.toFixed(3)}\`);
+          showToast('success', language === 'ar' ? `اكتمل تدريب ${params.algorithm} عبر Python ML — RMSE=${model.metrics.rmse.toFixed(3)}` : `Python ML training completed — RMSE=${model.metrics.rmse.toFixed(3)}`);
           return model;
         }
         const model = trainModelPipeline(records, { ...params, datasetId: dsId, tier });
@@ -887,10 +887,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (tier === 'tier1_demo') {
         const res = generateForecast({ model: targetModel, records, horizon, scope, targetValue });
         setDemoForecast(res);
-        logAction('run_forecast', 'forecast', \`\${targetModel.algorithm}_\${horizon}\`);
+        logAction('run_forecast', 'forecast', `${targetModel.algorithm}_${horizon}`);
         return res;
       }
-      if (!firebaseUser || !targetModel.id.startsWith('')) {
+      if (!firebaseUser) {
         showToast('error', language === 'ar' ? 'يرجى تسجيل الدخول لإجراء التنبؤ الفعلي.' : 'Sign in to run operational forecasts.');
         return null;
       }
@@ -933,7 +933,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           uncertaintyNoteEn: 'Prediction intervals are derived from test residual variation; uncertainty generally grows with forecast horizon.',
         };
         setRealForecast(res);
-        logAction('run_forecast_python', 'forecast', \`\${targetModel.algorithm}_\${horizon}\`);
+        logAction('run_forecast_python', 'forecast', `${targetModel.algorithm}_${horizon}`);
         return res;
       } catch (err) {
         showToast('error', (err as Error).message);

@@ -44,6 +44,7 @@ import { DEMO_DATASET_META, generateTier1DemoDataset } from '../data/sampleDatas
 import { evaluateDataQuality } from '../utils/dataQuality.ts';
 import { generateForecast, trainModelPipeline } from '../ml/mlEngine.ts';
 import { evaluateSystemAlerts } from '../utils/analyticsEngine.ts';
+import { createEnergyRecord, updateEnergyRecord, deleteEnergyRecord, bulkCreateEnergyRecords, fetchEnergyRecords, queueEnergyTraining, getEnergyTraining, requestEnergyForecast } from '../lib/energyApi.ts';
 
 interface AppContextValue {
   language: Language;
@@ -657,108 +658,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (input: Omit<ConsumptionRecord, 'id' | 'datasetId' | 'createdAt'>) => {
       setIsBusy(true);
       try {
-        const recId = `rec_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+        const recId = \`rec_\${Date.now()}_\${Math.floor(Math.random() * 1000)}\`;
         if (tier === 'tier1_demo') {
-          const rec: ConsumptionRecord = {
-            ...input,
-            id: recId,
-            datasetId: DEMO_DATASET_META.id,
-            createdAt: new Date().toISOString(),
-          };
+          const rec: ConsumptionRecord = { ...input, id: recId, datasetId: DEMO_DATASET_META.id, createdAt: new Date().toISOString() };
           setDemoRecords((prev) => [rec, ...prev]);
-          setDemoDatasets((prev) =>
-            prev.map((d) => (d.id === DEMO_DATASET_META.id ? { ...d, recordCount: d.recordCount + 1 } : d))
-          );
+          setDemoDatasets((prev) => prev.map((d) => d.id === DEMO_DATASET_META.id ? { ...d, recordCount: d.recordCount + 1 } : d));
           logAction('add_demo_record', 'consumption_record', recId);
           showToast('success', language === 'ar' ? 'تمت إضافة السجل التجريبي.' : 'Demo record added.');
           return;
         }
-
+        if (!firebaseUser) throw new Error(language === 'ar' ? 'يرجى تسجيل الدخول لحفظ البيانات الفعلية.' : 'Sign in to save operational data.');
         const dsId = await ensureRealDataset('مجموعة البيانات البحثية الفعلية', 'manual');
-        const rec: ConsumptionRecord = {
-          ...input,
-          id: recId,
-          datasetId: dsId,
-          ownerId: firebaseUser?.uid ?? 'local_session',
-          createdAt: new Date().toISOString(),
-        };
+        const rec: ConsumptionRecord = { ...input, id: recId, datasetId: dsId, ownerId: firebaseUser.uid, createdAt: new Date().toISOString() };
+        await createEnergyRecord(firebaseUser, rec);
         setRealRecords((prev) => [rec, ...prev]);
-
-        if (firebaseUser && firebaseUser.emailVerified) {
-          await setDoc(doc(db, 'datasets', dsId, 'records', recId), {
-            id: recId,
-            datasetId: dsId,
-            customerId: rec.customerId,
-            meterId: rec.meterId,
-            providerId: rec.providerId,
-            providerType: rec.providerType,
-            province: rec.province,
-            district: rec.district,
-            neighborhood: rec.neighborhood,
-            measurementDate: rec.measurementDate,
-            measurementTime: rec.measurementTime,
-            consumptionKwh: rec.consumptionKwh,
-            supplyHours: rec.supplyHours,
-            interruptionHours: rec.interruptionHours,
-            customerCategory: rec.customerCategory,
-            tariff: rec.tariff,
-            temperature: rec.temperature,
-            humidity: rec.humidity,
-            season: rec.season,
-            weekday: rec.weekday,
-            isHoliday: rec.isHoliday,
-            ownerId: firebaseUser.uid,
-            createdAt: serverTimestamp(),
-          });
-          await updateDoc(doc(db, 'datasets', dsId), {
-            recordCount: realRecords.length + 1,
-            updatedAt: serverTimestamp(),
-          });
-        }
+        setRealDatasets((prev) => prev.map((d) => d.id === dsId ? { ...d, recordCount: d.recordCount + 1 } : d));
         logAction('add_real_record', 'consumption_record', recId);
-        showToast('success', language === 'ar' ? 'تم حفظ السجل في قاعدة البيانات.' : 'Record saved to database.');
+        showToast('success', language === 'ar' ? 'تم حفظ السجل في PostgreSQL.' : 'Record saved to PostgreSQL.');
       } catch (err) {
         showToast('error', (err as Error).message);
       } finally {
         setIsBusy(false);
       }
     },
-    [tier, ensureRealDataset, firebaseUser, realRecords.length, logAction, showToast, language]
+    [tier, ensureRealDataset, firebaseUser, logAction, showToast, language]
   );
 
   const updateRecord = useCallback(
     async (id: string, patch: Partial<ConsumptionRecord>) => {
       if (tier === 'tier1_demo') {
-        setDemoRecords((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+        setDemoRecords((prev) => prev.map((r) => r.id === id ? { ...r, ...patch } : r));
         logAction('update_demo_record', 'consumption_record', id);
         return;
       }
-      setRealRecords((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
-      if (firebaseUser && firebaseUser.emailVerified && activeDatasetId) {
-        const safePatch: Record<string, unknown> = {};
-        const allow = [
-          'consumptionKwh',
-          'supplyHours',
-          'interruptionHours',
-          'tariff',
-          'temperature',
-          'humidity',
-          'customerCategory',
-          'district',
-          'neighborhood',
-        ];
-        for (const k of allow) {
-          if (k in patch) safePatch[k] = (patch as Record<string, unknown>)[k];
-        }
-        if (Object.keys(safePatch).length > 0) {
-          await updateDoc(doc(db, 'datasets', activeDatasetId, 'records', id), safePatch).catch((err) =>
-            handleFirestoreError(err, OperationType.UPDATE, `datasets/${activeDatasetId}/records/${id}`)
-          );
-        }
-      }
+      if (!firebaseUser) throw new Error('Sign in to update operational records.');
+      await updateEnergyRecord(firebaseUser, id, patch);
+      setRealRecords((prev) => prev.map((r) => r.id === id ? { ...r, ...patch } : r));
       logAction('update_real_record', 'consumption_record', id);
     },
-    [tier, firebaseUser, activeDatasetId, logAction]
+    [tier, firebaseUser, logAction]
   );
 
   const deleteRecord = useCallback(
@@ -768,109 +706,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         logAction('delete_demo_record', 'consumption_record', id);
         return;
       }
+      if (!firebaseUser) throw new Error('Sign in to delete operational records.');
+      await deleteEnergyRecord(firebaseUser, id);
       setRealRecords((prev) => prev.filter((r) => r.id !== id));
       logAction('delete_real_record', 'consumption_record', id);
     },
-    [tier, logAction]
+    [tier, firebaseUser, logAction]
   );
 
   const importBulkRecords = useCallback(
-    async (
-      rows: ConsumptionRecord[],
-      meta: { name: string; sourceType: 'csv' | 'xlsx' | 'manual'; fileName: string }
-    ) => {
+    async (rows: ConsumptionRecord[], meta: { name: string; sourceType: 'csv' | 'xlsx' | 'manual'; fileName: string }) => {
       setIsBusy(true);
       try {
         const qr = evaluateDataQuality(rows);
         if (tier === 'tier1_demo') {
           const tagged = rows.map((r) => ({ ...r, datasetId: DEMO_DATASET_META.id }));
           setDemoRecords((prev) => [...tagged, ...prev]);
-          setDemoDatasets((prev) =>
-            prev.map((d) =>
-              d.id === DEMO_DATASET_META.id
-                ? { ...d, recordCount: d.recordCount + tagged.length, qualityScore: qr.qualityScore }
-                : d
-            )
-          );
+          setDemoDatasets((prev) => prev.map((d) => d.id === DEMO_DATASET_META.id ? { ...d, recordCount: d.recordCount + tagged.length, qualityScore: qr.qualityScore } : d));
         } else {
+          if (!firebaseUser) throw new Error(language === 'ar' ? 'يرجى تسجيل الدخول لاستيراد البيانات الفعلية.' : 'Sign in to import operational data.');
           const dsId = await ensureRealDataset(meta.name, meta.sourceType);
-          const tagged = rows.map((r) => ({
-            ...r,
-            datasetId: dsId,
-            ownerId: firebaseUser?.uid ?? 'local_session',
-          }));
+          const tagged = rows.map((r) => ({ ...r, datasetId: dsId, ownerId: firebaseUser.uid }));
+          for (let i = 0; i < tagged.length; i += 10000) await bulkCreateEnergyRecords(firebaseUser, tagged.slice(i, i + 10000));
           setRealRecords((prev) => [...tagged, ...prev]);
-          setRealDatasets((prev) =>
-            prev.map((d) =>
-              d.id === dsId
-                ? { ...d, name: meta.name, recordCount: d.recordCount + tagged.length, qualityScore: qr.qualityScore }
-                : d
-            )
-          );
-
-          // Persist up to 50 records per batch in Firestore (respects free-tier quota safely)
-          if (firebaseUser && firebaseUser.emailVerified) {
-            const batch = writeBatch(db);
-            const slice = tagged.slice(0, 50);
-            for (const r of slice) {
-              const safeId = r.id.replace(/[^a-zA-Z0-9_-]/g, '_');
-              batch.set(doc(db, 'datasets', dsId, 'records', safeId), {
-                id: safeId,
-                datasetId: dsId,
-                customerId: r.customerId.slice(0, 80),
-                meterId: r.meterId.slice(0, 80),
-                providerId: r.providerId.slice(0, 80),
-                providerType: r.providerType,
-                province: r.province.slice(0, 80),
-                district: r.district.slice(0, 80),
-                neighborhood: r.neighborhood.slice(0, 120),
-                measurementDate: r.measurementDate.slice(0, 20),
-                measurementTime: r.measurementTime.slice(0, 16),
-                consumptionKwh: r.consumptionKwh,
-                supplyHours: r.supplyHours,
-                interruptionHours: r.interruptionHours,
-                customerCategory: r.customerCategory,
-                tariff: r.tariff,
-                temperature: r.temperature,
-                humidity: r.humidity,
-                season: r.season,
-                weekday: r.weekday,
-                isHoliday: r.isHoliday,
-                ownerId: firebaseUser.uid,
-                createdAt: serverTimestamp(),
-              });
-            }
-            batch.update(doc(db, 'datasets', dsId), {
-              recordCount: tagged.length,
-              qualityScore: qr.qualityScore,
-              updatedAt: serverTimestamp(),
-            });
-            await batch.commit();
-          }
+          setRealDatasets((prev) => prev.map((d) => d.id === dsId ? { ...d, name: meta.name, recordCount: d.recordCount + tagged.length, qualityScore: qr.qualityScore } : d));
+          await updateDoc(doc(db, 'datasets', dsId), { recordCount: tagged.length, qualityScore: qr.qualityScore, updatedAt: serverTimestamp() });
         }
-
-        setImportHistory((prev) => [
-          {
-            id: `hist_${Date.now()}`,
-            datasetId: activeDatasetId || DEMO_DATASET_META.id,
-            fileName: meta.fileName,
-            sourceType: meta.sourceType,
-            totalRows: rows.length,
-            acceptedRows: qr.validRecords,
-            flaggedRows: rows.length - qr.validRecords,
-            qualityScore: qr.qualityScore,
-            timestamp: new Date().toISOString(),
-            actor: firebaseUser?.email ?? 'trial-session',
-          },
-          ...prev,
-        ]);
+        setImportHistory((prev) => [{
+          id: \`hist_\${Date.now()}\`, datasetId: tier === 'tier1_demo' ? DEMO_DATASET_META.id : activeDatasetId,
+          fileName: meta.fileName, sourceType: meta.sourceType, totalRows: rows.length,
+          acceptedRows: qr.validRecords, flaggedRows: rows.length - qr.validRecords,
+          qualityScore: qr.qualityScore, timestamp: new Date().toISOString(),
+          actor: firebaseUser?.email ?? 'trial-session',
+        }, ...prev]);
         logAction('import_bulk', 'dataset', meta.fileName);
-        showToast(
-          'success',
-          language === 'ar'
-            ? `تم استيراد ${rows.length} سجل بنجاح (درجة الجودة: ${qr.qualityScore}%).`
-            : `Imported ${rows.length} records (Quality Score: ${qr.qualityScore}%).`
-        );
+        showToast('success', language === 'ar' ? \`تم استيراد \${rows.length} سجل (جودة البيانات: \${qr.qualityScore}%).\` : \`Imported \${rows.length} records (quality: \${qr.qualityScore}%).\`);
       } catch (err) {
         showToast('error', (err as Error).message);
       } finally {

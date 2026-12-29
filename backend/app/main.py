@@ -91,8 +91,14 @@ def get_training(run_id:str,uid:str=Depends(current_uid),db:Session=Depends(get_
 def create_forecast(payload:ForecastIn,uid:str=Depends(current_uid),db:Session=Depends(get_db)):
     job=db.scalar(select(TrainingRun).where(TrainingRun.id==payload.training_run_id,TrainingRun.owner_uid==uid))
     if not job or job.status!="completed" or not job.artifact_uri: raise HTTPException(400,"A completed model training run is required")
-    records=db.scalars(select(ConsumptionRecord).where(ConsumptionRecord.owner_uid==uid,ConsumptionRecord.dataset_id==job.dataset_id).order_by(ConsumptionRecord.measurement_at)).all()
-    if len(records)<168: raise HTTPException(400,"At least 168 hourly records are required")
+    query = select(ConsumptionRecord).where(ConsumptionRecord.owner_uid==uid,ConsumptionRecord.dataset_id==job.dataset_id)
+    if payload.scope != "all":
+        field = {"province":"province","district":"district","neighborhood":"neighborhood","customer":"customer_id","meter":"meter_id"}.get(payload.scope)
+        if not field or not payload.target_value:
+            raise HTTPException(400,"A target value is required for the selected forecast scope")
+        query = query.where(getattr(ConsumptionRecord, field) == payload.target_value)
+    records=db.scalars(query.order_by(ConsumptionRecord.measurement_at)).all()
+    if len(records)<168: raise HTTPException(400,"At least 168 hourly records are required for the selected scope")
     from .ml import forecast
     data=[{"measurement_at":r.measurement_at.isoformat(),"consumption_kwh":r.consumption_kwh,"temperature_c":r.temperature_c,"supply_hours":r.supply_hours} for r in records]
     local=f"{settings.artifact_dir}/{job.id}.joblib"

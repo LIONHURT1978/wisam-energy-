@@ -150,3 +150,12 @@ export function queueEnergyTraining(user: User, datasetId: string, params: {
 export function getEnergyTraining(user: User, id: string) {
   return request<{ id: string; status: string; algorithm: string; result?: Record<string, unknown>; error?: string; artifact_uri?: string }>(user, \`/api/v1/training/\${encodeURIComponent(id)}\`);
 }
+
+
+export function requestEnergyForecast(user: User, input: {
+  training_run_id: string; horizon_hours: number; scope: string; target_value: string;
+}) {
+  return request<{ id: string; horizon_hours: number; points: { timestamp: string; predicted_kwh: number; lower_kwh: number; upper_kwh: number }[] }>(
+    user, "/api/v1/forecasts", { method: "POST", body: JSON.stringify(input) }
+  );
+}

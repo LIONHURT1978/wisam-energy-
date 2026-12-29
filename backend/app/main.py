@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 from pathlib import Path
 import json
-from fastapi import FastAPI, Depends, HTTPException, Query
+from fastapi import FastAPI, Depends, HTTPException, Query, Body
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 from sqlalchemy import select, desc
@@ -34,6 +34,37 @@ def list_records(dataset_id:str=Query(...),limit:int=Query(5000,ge=1,le=20000),u
 def create_record(payload:RecordIn,uid:str=Depends(current_uid),db:Session=Depends(get_db)):
     row=ConsumptionRecord(id=payload.id or str(uuid4()),owner_uid=uid,**payload.model_dump(exclude={"id"}))
     db.add(row); db.commit(); db.refresh(row); return row
+
+@app.patch("/api/v1/records/{record_id}")
+def patch_record(record_id: str, payload: dict = Body(...), uid: str = Depends(current_uid), db: Session = Depends(get_db)):
+    allowed = {
+        "customer_id", "meter_id", "provider_id", "province", "district", "neighborhood",
+        "measurement_at", "consumption_kwh", "supply_hours", "interruption_hours",
+        "tariff_iqd", "temperature_c", "humidity_pct", "customer_category", "provider_type"
+    }
+    changes = {key: value for key, value in payload.items() if key in allowed}
+    if not changes:
+        raise HTTPException(400, "No supported fields supplied")
+    if "measurement_at" in changes and isinstance(changes["measurement_at"], str):
+        changes["measurement_at"] = datetime.fromisoformat(changes["measurement_at"].replace("Z", "+00:00"))
+    if "consumption_kwh" in changes and float(changes["consumption_kwh"]) < 0:
+        raise HTTPException(422, "Consumption cannot be negative")
+    row = db.scalar(select(ConsumptionRecord).where(ConsumptionRecord.id == record_id, ConsumptionRecord.owner_uid == uid))
+    if not row:
+        raise HTTPException(404, "Record not found")
+    for key, value in changes.items():
+        setattr(row, key, value)
+    db.commit()
+    return {"updated": True, "id": row.id}
+
+@app.delete("/api/v1/records/{record_id}")
+def remove_record(record_id: str, uid: str = Depends(current_uid), db: Session = Depends(get_db)):
+    row = db.scalar(select(ConsumptionRecord).where(ConsumptionRecord.id == record_id, ConsumptionRecord.owner_uid == uid))
+    if not row:
+        raise HTTPException(404, "Record not found")
+    db.delete(row)
+    db.commit()
+    return {"deleted": True, "id": record_id}
 
 @app.post("/api/v1/records/bulk")
 def bulk_records(payload:list[RecordIn],uid:str=Depends(current_uid),db:Session=Depends(get_db)):

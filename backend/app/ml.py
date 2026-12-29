@@ -20,11 +20,18 @@ def make_frame(records: list[dict]) -> pd.DataFrame:
     if df.empty:
         raise ValueError("Dataset is empty")
     df["measurement_at"] = pd.to_datetime(df["measurement_at"], utc=True)
-    df = df.sort_values("measurement_at").drop_duplicates("measurement_at")
-    df = df.set_index("measurement_at").asfreq("h")
-    df["consumption_kwh"] = pd.to_numeric(df["consumption_kwh"], errors="coerce").interpolate(limit=3)
-    df["temperature_c"] = pd.to_numeric(df.get("temperature_c"), errors="coerce").ffill().bfill().fillna(25)
-    df["supply_hours"] = pd.to_numeric(df.get("supply_hours"), errors="coerce").ffill().bfill().fillna(12)
+    # Aggregate multiple meters reporting at the same timestamp into system load.
+    df["consumption_kwh"] = pd.to_numeric(df["consumption_kwh"], errors="coerce")
+    df["temperature_c"] = pd.to_numeric(df.get("temperature_c"), errors="coerce")
+    df["supply_hours"] = pd.to_numeric(df.get("supply_hours"), errors="coerce")
+    df = df.groupby("measurement_at", as_index=True).agg(
+        consumption_kwh=("consumption_kwh", "sum"),
+        temperature_c=("temperature_c", "mean"),
+        supply_hours=("supply_hours", "mean"),
+    ).sort_index().asfreq("h")
+    df["consumption_kwh"] = df["consumption_kwh"].interpolate(limit=3)
+    df["temperature_c"] = df["temperature_c"].ffill().bfill().fillna(25)
+    df["supply_hours"] = df["supply_hours"].ffill().bfill().fillna(12)
     df["lag_1"] = df["consumption_kwh"].shift(1)
     df["lag_24"] = df["consumption_kwh"].shift(24)
     df["lag_168"] = df["consumption_kwh"].shift(168)
@@ -96,10 +103,17 @@ def forecast(records: list[dict], artifact_uri: str, horizon: int, temp_path: st
     bundle=joblib.load(path); model=bundle["model"]
     frame=pd.DataFrame(records)
     frame["measurement_at"]=pd.to_datetime(frame["measurement_at"],utc=True)
-    frame=frame.sort_values("measurement_at").drop_duplicates("measurement_at").set_index("measurement_at").asfreq("h")
-    frame["consumption_kwh"]=pd.to_numeric(frame["consumption_kwh"],errors="coerce").interpolate(limit=3)
-    frame["temperature_c"]=pd.to_numeric(frame.get("temperature_c"),errors="coerce").ffill().bfill().fillna(25)
-    frame["supply_hours"]=pd.to_numeric(frame.get("supply_hours"),errors="coerce").ffill().bfill().fillna(12)
+    frame["consumption_kwh"]=pd.to_numeric(frame["consumption_kwh"],errors="coerce")
+    frame["temperature_c"]=pd.to_numeric(frame.get("temperature_c"),errors="coerce")
+    frame["supply_hours"]=pd.to_numeric(frame.get("supply_hours"),errors="coerce")
+    frame=frame.groupby("measurement_at",as_index=True).agg(
+        consumption_kwh=("consumption_kwh","sum"),
+        temperature_c=("temperature_c","mean"),
+        supply_hours=("supply_hours","mean")
+    ).sort_index().asfreq("h")
+    frame["consumption_kwh"]=frame["consumption_kwh"].interpolate(limit=3)
+    frame["temperature_c"]=frame["temperature_c"].ffill().bfill().fillna(25)
+    frame["supply_hours"]=frame["supply_hours"].ffill().bfill().fillna(12)
     history=list(frame["consumption_kwh"].dropna().tail(168).astype(float))
     if len(history)<168: raise ValueError("168 consecutive hourly observations are required for forecasting.")
     temp=float(frame["temperature_c"].iloc[-1]); supply=float(frame["supply_hours"].iloc[-1])

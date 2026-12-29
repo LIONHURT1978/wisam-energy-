@@ -785,6 +785,54 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setIsBusy(true);
       try {
         const dsId = tier === 'tier1_demo' ? DEMO_DATASET_META.id : activeDatasetId || `ds_${Date.now()}`;
+        if (tier !== 'tier1_demo') {
+          if (!firebaseUser) throw new Error(language === 'ar' ? 'يرجى تسجيل الدخول لتدريب النماذج الفعلية.' : 'Sign in to train production models.');
+          const queued = await queueEnergyTraining(firebaseUser, dsId, {
+            algorithm: params.algorithm,
+            test_ratio: Math.max(0.1, Math.min(0.45, 1 - params.trainRatio)),
+            n_estimators: params.nEstimators,
+            max_depth: params.maxDepth,
+            learning_rate: params.learningRate,
+          });
+          let status = await getEnergyTraining(firebaseUser, queued.id);
+          const deadline = Date.now() + 10 * 60 * 1000;
+          while (status.status === 'queued' || status.status === 'running') {
+            if (Date.now() > deadline) throw new Error(language === 'ar' ? 'انتهت مهلة انتظار التدريب. تحقق من حالة المهمة لاحقاً.' : 'Training timed out. Check the job status later.');
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+            status = await getEnergyTraining(firebaseUser, queued.id);
+          }
+          if (status.status !== 'completed' || !status.result) throw new Error(status.error || 'Python ML training failed.');
+          const result = status.result as any;
+          const metrics = result.metrics ?? { mae: 0, mse: 0, rmse: 0, mape: 0, r2: 0, zero_skipped_count: 0 };
+          const model: TrainedModel = {
+            id: queued.id,
+            datasetId: dsId,
+            algorithm: params.algorithm,
+            modelVersion: \`python-\${queued.id.slice(0, 8)}\`,
+            tier,
+            hyperparameters: { nEstimators: params.nEstimators ?? 200, maxDepth: params.maxDepth ?? 8, learningRate: params.learningRate ?? 0.05 },
+            trainPeriod: \`\${result.train_start ?? '-'} — \${result.train_end ?? '-'}\`,
+            valPeriod: 'Not separately evaluated',
+            testPeriod: \`\${result.test_start ?? '-'} — \${result.test_end ?? '-'}\`,
+            trainCount: Number(result.train_count ?? 0),
+            valCount: 0,
+            testCount: Number(result.test_count ?? 0),
+            metrics: { mae: Number(metrics.mae ?? 0), mse: Number(metrics.mse ?? 0), rmse: Number(metrics.rmse ?? 0), mape: Number(metrics.mape ?? 0), r2: Number(metrics.r2 ?? 0), zeroSkippedCount: Number(metrics.zero_skipped_count ?? 0) },
+            valMetrics: { mae: Number(metrics.mae ?? 0), mse: Number(metrics.mse ?? 0), rmse: Number(metrics.rmse ?? 0), mape: Number(metrics.mape ?? 0), r2: Number(metrics.r2 ?? 0), zeroSkippedCount: Number(metrics.zero_skipped_count ?? 0) },
+            featureImportance: [],
+            testPredictions: [],
+            trainedAt: new Date().toISOString(),
+            artifactRef: status.artifact_uri ?? '',
+            residualStd: Number(result.residual_std ?? 0),
+            featureNames: Array.isArray(result.feature_names) ? result.feature_names : [],
+            notes: params.notes,
+          };
+          setRealModels((prev) => [model, ...prev]);
+          setSelectedModelId(model.id);
+          logAction('train_model_python', 'experiment', model.id);
+          showToast('success', language === 'ar' ? \`اكتمل تدريب \${params.algorithm} عبر Python ML — RMSE=\${model.metrics.rmse.toFixed(3)}\` : \`Python ML training completed — RMSE=\${model.metrics.rmse.toFixed(3)}\`);
+          return model;
+        }
         const model = trainModelPipeline(records, { ...params, datasetId: dsId, tier });
 
         if (tier === 'tier1_demo') {

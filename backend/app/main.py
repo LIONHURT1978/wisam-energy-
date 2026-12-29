@@ -81,6 +81,11 @@ def queue_training(payload:TrainingIn,uid:str=Depends(current_uid),db:Session=De
     db.add(job); db.commit()
     return {"id":job.id,"status":job.status,"algorithm":job.algorithm}
 
+@app.get("/api/v1/training")
+def list_training(uid: str = Depends(current_uid), db: Session = Depends(get_db)):
+    rows = db.scalars(select(TrainingRun).where(TrainingRun.owner_uid == uid).order_by(desc(TrainingRun.created_at)).limit(100)).all()
+    return [{"id": row.id, "dataset_id": row.dataset_id, "status": row.status, "algorithm": row.algorithm, "result": row.result, "error": row.error, "artifact_uri": row.artifact_uri, "created_at": row.created_at.isoformat()} for row in rows]
+
 @app.get("/api/v1/training/{run_id}")
 def get_training(run_id:str,uid:str=Depends(current_uid),db:Session=Depends(get_db)):
     job=db.scalar(select(TrainingRun).where(TrainingRun.id==run_id,TrainingRun.owner_uid==uid))

@@ -73,9 +73,18 @@ def train(records: list[dict], algorithm: str, params: dict, artifact_path: str)
     model.fit(x_train,y_train)
     pred=model.predict(x_test)
     residual=float(np.std(y_test.to_numpy()-pred)) if len(y_test)>1 else 0.0
+    if hasattr(model, "feature_importances_"):
+        importance=np.asarray(model.feature_importances_,dtype=float)
+    elif hasattr(model, "coef_"):
+        importance=np.abs(np.asarray(model.coef_,dtype=float))
+    else:
+        importance=np.zeros(len(FEATURES))
+    total=float(importance.sum())
+    if total>0: importance=importance/total
+    feature_importance=[{"feature":name,"importance":float(value)} for name,value in zip(FEATURES,importance)]
     artifact=Path(artifact_path); artifact.parent.mkdir(parents=True,exist_ok=True)
     joblib.dump({"model":model,"features":FEATURES,"residual_std":residual,"algorithm":algorithm},artifact)
-    return {"metrics":metrics(y_test,pred),"train_count":len(train_df),"test_count":len(test_df),"train_start":str(train_df.index.min()),"train_end":str(train_df.index.max()),"test_start":str(test_df.index.min()),"test_end":str(test_df.index.max()),"residual_std":residual,"feature_names":FEATURES}, str(artifact)
+    return {"metrics":metrics(y_test,pred),"train_count":len(train_df),"test_count":len(test_df),"train_start":str(train_df.index.min()),"train_end":str(train_df.index.max()),"test_start":str(test_df.index.min()),"test_end":str(test_df.index.max()),"residual_std":residual,"feature_names":FEATURES,"feature_importance":feature_importance}, str(artifact)
 
 def upload_artifact(local_path: str, key: str) -> str:
     if not settings.s3_bucket:

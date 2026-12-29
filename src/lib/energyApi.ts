@@ -26,29 +26,29 @@ type ApiRecord = {
 function baseUrl(): string {
   const configured = import.meta.env.VITE_API_BASE_URL as string | undefined;
   if (!configured) throw new Error("WISAM ENERGY AI API URL is not configured (VITE_API_BASE_URL).");
-  return configured.startsWith("http") ? configured.replace(/\/$/, "") : \`https://\${configured.replace(/\/$/, "")}\`;
+  return configured.startsWith("http") ? configured.replace(/\/$/, "") : `https://${configured.replace(/\/$/, "")}`;
 }
 
 async function request<T>(user: User, path: string, init: RequestInit = {}): Promise<T> {
   const token = await user.getIdToken();
-  const response = await fetch(\`\${baseUrl()}\${path}\`, {
+  const response = await fetch(`${baseUrl()}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
-      Authorization: \`Bearer \${token}\`,
+      Authorization: `Bearer ${token}`,
       ...(init.headers ?? {}),
     },
   });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const detail = typeof body.detail === "string" ? body.detail : \`API request failed (\${response.status})\`;
+    const detail = typeof body.detail === "string" ? body.detail : `API request failed (${response.status})`;
     throw new Error(detail);
   }
   return body as T;
 }
 
 export function toApiRecord(record: ConsumptionRecord) {
-  const local = new Date(\`\${record.measurementDate}T\${record.measurementTime}:00+03:00\`);
+  const local = new Date(`${record.measurementDate}T${record.measurementTime}:00+03:00`);
   return {
     id: record.id,
     dataset_id: record.datasetId,
@@ -106,7 +106,7 @@ export function fromApiRecord(row: ApiRecord): ConsumptionRecord {
 }
 
 export function fetchEnergyRecords(user: User, datasetId: string) {
-  return request<ApiRecord[]>(user, \`/api/v1/records?dataset_id=\${encodeURIComponent(datasetId)}&limit=20000\`)
+  return request<ApiRecord[]>(user, `/api/v1/records?dataset_id=${encodeURIComponent(datasetId)}&limit=20000`)
     .then((rows) => rows.map(fromApiRecord));
 }
 
@@ -125,11 +125,11 @@ export function updateEnergyRecord(user: User, id: string, patch: Partial<Consum
   };
   const payload: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(patch)) if (map[key]) payload[map[key]] = value;
-  return request(user, \`/api/v1/records/\${encodeURIComponent(id)}\`, { method: "PATCH", body: JSON.stringify(payload) });
+  return request(user, `/api/v1/records/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(payload) });
 }
 
 export function deleteEnergyRecord(user: User, id: string) {
-  return request(user, \`/api/v1/records/\${encodeURIComponent(id)}\`, { method: "DELETE" });
+  return request(user, `/api/v1/records/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 export function bulkCreateEnergyRecords(user: User, records: ConsumptionRecord[]) {
@@ -148,7 +148,7 @@ export function queueEnergyTraining(user: User, datasetId: string, params: {
 }
 
 export function getEnergyTraining(user: User, id: string) {
-  return request<{ id: string; status: string; algorithm: string; result?: Record<string, unknown>; error?: string; artifact_uri?: string }>(user, \`/api/v1/training/\${encodeURIComponent(id)}\`);
+  return request<{ id: string; status: string; algorithm: string; result?: Record<string, unknown>; error?: string; artifact_uri?: string }>(user, `/api/v1/training/${encodeURIComponent(id)}`);
 }
 
 

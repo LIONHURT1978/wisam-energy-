@@ -44,6 +44,7 @@ import { DEMO_DATASET_META, generateTier1DemoDataset } from '../data/sampleDatas
 import { evaluateDataQuality } from '../utils/dataQuality.ts';
 import { generateForecast, trainModelPipeline } from '../ml/mlEngine.ts';
 import { evaluateSystemAlerts } from '../utils/analyticsEngine.ts';
+import { createEnergyRecord, updateEnergyRecord, deleteEnergyRecord, bulkCreateEnergyRecords, fetchEnergyRecords, queueEnergyTraining, getEnergyTraining, listEnergyTraining, requestEnergyForecast } from '../lib/energyApi.ts';
 
 interface AppContextValue {
   language: Language;
@@ -91,7 +92,7 @@ interface AppContextValue {
     notes?: string;
   }) => Promise<TrainedModel>;
   forecast: ForecastResult | null;
-  runForecast: (horizon: ForecastHorizon, scope: ForecastTargetScope, targetValue: string, modelId?: string) => ForecastResult | null;
+  runForecast: (horizon: ForecastHorizon, scope: ForecastTargetScope, targetValue: string, modelId?: string) => Promise<ForecastResult | null>;
 
   // Research Lab
   researchProjects: ResearchProject[];
@@ -379,16 +380,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           });
           setRealDatasets(loadedDs);
 
-          // Load records for first dataset if present
+          // PostgreSQL is the operational source of truth. Migrate legacy Firestore
+          // records once when the selected PostgreSQL dataset is still empty.
           if (loadedDs.length > 0) {
-            const recQ = query(
-              collection(db, 'datasets', loadedDs[0].id, 'records'),
-              where('ownerId', '==', user.uid),
-              limit(400)
-            );
-            const recSnap = await getDocs(recQ);
-            const loadedRecs = recSnap.docs.map((r) => r.data() as ConsumptionRecord);
-            setRealRecords(loadedRecs);
+            try {
+              const apiRecords = await fetchEnergyRecords(user, loadedDs[0].id);
+              if (apiRecords.length > 0) {
+                setRealRecords(apiRecords);
+              } else {
+                const recQ = query(
+                  collection(db, 'datasets', loadedDs[0].id, 'records'),
+                  where('ownerId', '==', user.uid),
+                  limit(400)
+                );
+                const recSnap = await getDocs(recQ);
+                const legacy = recSnap.docs.map((r) => r.data() as ConsumptionRecord);
+                if (legacy.length > 0 && user.emailVerified) {
+                  await bulkCreateEnergyRecords(user, legacy);
+                }
+                setRealRecords(legacy);
+              }
+            } catch (apiError) {
+              console.warn('PostgreSQL API unavailable; loading legacy Firestore records temporarily.', apiError);
+              const recQ = query(
+                collection(db, 'datasets', loadedDs[0].id, 'records'),
+                where('ownerId', '==', user.uid),
+                limit(400)
+              );
+              const recSnap = await getDocs(recQ);
+              setRealRecords(recSnap.docs.map((r) => r.data() as ConsumptionRecord));
+            }
           }
 
           // Load user's saved experiments
@@ -426,6 +447,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             };
           });
           setRealModels(loadedExps);
+          try {
+            const pythonRuns = await listEnergyTraining(user);
+            const pythonModels: TrainedModel[] = pythonRuns
+              .filter((run) => run.status === 'completed' && !!run.result)
+              .map((run) => {
+                const result = run.result as any;
+                const m = result.metrics ?? {};
+                return {
+                  id: run.id,
+                  datasetId: run.dataset_id,
+                  algorithm: run.algorithm as AlgorithmType,
+                  modelVersion: `python-${run.id.slice(0, 8)}`,
+                  tier: 'tier2_research' as OperatingTier,
+                  hyperparameters: {},
+                  trainPeriod: `${result.train_start ?? '-'} — ${result.train_end ?? '-'}`,
+                  valPeriod: 'Not separately evaluated',
+                  testPeriod: `${result.test_start ?? '-'} — ${result.test_end ?? '-'}`,
+                  trainCount: Number(result.train_count ?? 0),
+                  valCount: 0,
+                  testCount: Number(result.test_count ?? 0),
+                  metrics: { mae: Number(m.mae ?? 0), mse: Number(m.mse ?? 0), rmse: Number(m.rmse ?? 0), mape: Number(m.mape ?? 0), r2: Number(m.r2 ?? 0), zeroSkippedCount: Number(m.zero_skipped_count ?? 0) },
+                  valMetrics: { mae: Number(m.mae ?? 0), mse: Number(m.mse ?? 0), rmse: Number(m.rmse ?? 0), mape: Number(m.mape ?? 0), r2: Number(m.r2 ?? 0), zeroSkippedCount: Number(m.zero_skipped_count ?? 0) },
+                  featureImportance: Array.isArray(result.feature_importance) ? result.feature_importance.map((item: any) => ({ feature: String(item.feature), labelAr: String(item.feature), labelEn: String(item.feature), importance: Number(item.importance) })) : [],
+                  testPredictions: [],
+                  trainedAt: run.created_at,
+                  artifactRef: run.artifact_uri ?? '',
+                  residualStd: Number(result.residual_std ?? 0),
+                  featureNames: Array.isArray(result.feature_names) ? result.feature_names : [],
+                };
+              });
+            if (pythonModels.length) {
+              const pythonIds = new Set(pythonModels.map((model) => model.id));
+              setRealModels((prev) => [...pythonModels, ...prev.filter((model) => !pythonIds.has(model.id))]);
+            }
+          } catch (apiError) {
+            console.warn('Python ML training history unavailable.', apiError);
+          }
 
           // Load organizations if present
           const orgQ = query(collection(db, 'organizations'), where('ownerId', '==', user.uid), limit(25));
@@ -659,106 +717,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         const recId = `rec_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
         if (tier === 'tier1_demo') {
-          const rec: ConsumptionRecord = {
-            ...input,
-            id: recId,
-            datasetId: DEMO_DATASET_META.id,
-            createdAt: new Date().toISOString(),
-          };
+          const rec: ConsumptionRecord = { ...input, id: recId, datasetId: DEMO_DATASET_META.id, createdAt: new Date().toISOString() };
           setDemoRecords((prev) => [rec, ...prev]);
-          setDemoDatasets((prev) =>
-            prev.map((d) => (d.id === DEMO_DATASET_META.id ? { ...d, recordCount: d.recordCount + 1 } : d))
-          );
+          setDemoDatasets((prev) => prev.map((d) => d.id === DEMO_DATASET_META.id ? { ...d, recordCount: d.recordCount + 1 } : d));
           logAction('add_demo_record', 'consumption_record', recId);
           showToast('success', language === 'ar' ? 'تمت إضافة السجل التجريبي.' : 'Demo record added.');
           return;
         }
-
+        if (!firebaseUser) throw new Error(language === 'ar' ? 'يرجى تسجيل الدخول لحفظ البيانات الفعلية.' : 'Sign in to save operational data.');
         const dsId = await ensureRealDataset('مجموعة البيانات البحثية الفعلية', 'manual');
-        const rec: ConsumptionRecord = {
-          ...input,
-          id: recId,
-          datasetId: dsId,
-          ownerId: firebaseUser?.uid ?? 'local_session',
-          createdAt: new Date().toISOString(),
-        };
+        const rec: ConsumptionRecord = { ...input, id: recId, datasetId: dsId, ownerId: firebaseUser.uid, createdAt: new Date().toISOString() };
+        await createEnergyRecord(firebaseUser, rec);
         setRealRecords((prev) => [rec, ...prev]);
-
-        if (firebaseUser && firebaseUser.emailVerified) {
-          await setDoc(doc(db, 'datasets', dsId, 'records', recId), {
-            id: recId,
-            datasetId: dsId,
-            customerId: rec.customerId,
-            meterId: rec.meterId,
-            providerId: rec.providerId,
-            providerType: rec.providerType,
-            province: rec.province,
-            district: rec.district,
-            neighborhood: rec.neighborhood,
-            measurementDate: rec.measurementDate,
-            measurementTime: rec.measurementTime,
-            consumptionKwh: rec.consumptionKwh,
-            supplyHours: rec.supplyHours,
-            interruptionHours: rec.interruptionHours,
-            customerCategory: rec.customerCategory,
-            tariff: rec.tariff,
-            temperature: rec.temperature,
-            humidity: rec.humidity,
-            season: rec.season,
-            weekday: rec.weekday,
-            isHoliday: rec.isHoliday,
-            ownerId: firebaseUser.uid,
-            createdAt: serverTimestamp(),
-          });
-          await updateDoc(doc(db, 'datasets', dsId), {
-            recordCount: realRecords.length + 1,
-            updatedAt: serverTimestamp(),
-          });
-        }
+        setRealDatasets((prev) => prev.map((d) => d.id === dsId ? { ...d, recordCount: d.recordCount + 1 } : d));
         logAction('add_real_record', 'consumption_record', recId);
-        showToast('success', language === 'ar' ? 'تم حفظ السجل في قاعدة البيانات.' : 'Record saved to database.');
+        showToast('success', language === 'ar' ? 'تم حفظ السجل في PostgreSQL.' : 'Record saved to PostgreSQL.');
       } catch (err) {
         showToast('error', (err as Error).message);
       } finally {
         setIsBusy(false);
       }
     },
-    [tier, ensureRealDataset, firebaseUser, realRecords.length, logAction, showToast, language]
+    [tier, ensureRealDataset, firebaseUser, logAction, showToast, language]
   );
 
   const updateRecord = useCallback(
     async (id: string, patch: Partial<ConsumptionRecord>) => {
       if (tier === 'tier1_demo') {
-        setDemoRecords((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+        setDemoRecords((prev) => prev.map((r) => r.id === id ? { ...r, ...patch } : r));
         logAction('update_demo_record', 'consumption_record', id);
         return;
       }
-      setRealRecords((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
-      if (firebaseUser && firebaseUser.emailVerified && activeDatasetId) {
-        const safePatch: Record<string, unknown> = {};
-        const allow = [
-          'consumptionKwh',
-          'supplyHours',
-          'interruptionHours',
-          'tariff',
-          'temperature',
-          'humidity',
-          'customerCategory',
-          'district',
-          'neighborhood',
-        ];
-        for (const k of allow) {
-          if (k in patch) safePatch[k] = (patch as Record<string, unknown>)[k];
-        }
-        if (Object.keys(safePatch).length > 0) {
-          await updateDoc(doc(db, 'datasets', activeDatasetId, 'records', id), safePatch).catch((err) =>
-            handleFirestoreError(err, OperationType.UPDATE, `datasets/${activeDatasetId}/records/${id}`)
-          );
-        }
-      }
+      if (!firebaseUser) throw new Error('Sign in to update operational records.');
+      await updateEnergyRecord(firebaseUser, id, patch);
+      setRealRecords((prev) => prev.map((r) => r.id === id ? { ...r, ...patch } : r));
       logAction('update_real_record', 'consumption_record', id);
     },
-    [tier, firebaseUser, activeDatasetId, logAction]
+    [tier, firebaseUser, logAction]
   );
 
   const deleteRecord = useCallback(
@@ -768,109 +763,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         logAction('delete_demo_record', 'consumption_record', id);
         return;
       }
+      if (!firebaseUser) throw new Error('Sign in to delete operational records.');
+      await deleteEnergyRecord(firebaseUser, id);
       setRealRecords((prev) => prev.filter((r) => r.id !== id));
       logAction('delete_real_record', 'consumption_record', id);
     },
-    [tier, logAction]
+    [tier, firebaseUser, logAction]
   );
 
   const importBulkRecords = useCallback(
-    async (
-      rows: ConsumptionRecord[],
-      meta: { name: string; sourceType: 'csv' | 'xlsx' | 'manual'; fileName: string }
-    ) => {
+    async (rows: ConsumptionRecord[], meta: { name: string; sourceType: 'csv' | 'xlsx' | 'manual'; fileName: string }) => {
       setIsBusy(true);
       try {
         const qr = evaluateDataQuality(rows);
         if (tier === 'tier1_demo') {
           const tagged = rows.map((r) => ({ ...r, datasetId: DEMO_DATASET_META.id }));
           setDemoRecords((prev) => [...tagged, ...prev]);
-          setDemoDatasets((prev) =>
-            prev.map((d) =>
-              d.id === DEMO_DATASET_META.id
-                ? { ...d, recordCount: d.recordCount + tagged.length, qualityScore: qr.qualityScore }
-                : d
-            )
-          );
+          setDemoDatasets((prev) => prev.map((d) => d.id === DEMO_DATASET_META.id ? { ...d, recordCount: d.recordCount + tagged.length, qualityScore: qr.qualityScore } : d));
         } else {
+          if (!firebaseUser) throw new Error(language === 'ar' ? 'يرجى تسجيل الدخول لاستيراد البيانات الفعلية.' : 'Sign in to import operational data.');
           const dsId = await ensureRealDataset(meta.name, meta.sourceType);
-          const tagged = rows.map((r) => ({
-            ...r,
-            datasetId: dsId,
-            ownerId: firebaseUser?.uid ?? 'local_session',
-          }));
+          const tagged = rows.map((r) => ({ ...r, datasetId: dsId, ownerId: firebaseUser.uid }));
+          for (let i = 0; i < tagged.length; i += 10000) await bulkCreateEnergyRecords(firebaseUser, tagged.slice(i, i + 10000));
           setRealRecords((prev) => [...tagged, ...prev]);
-          setRealDatasets((prev) =>
-            prev.map((d) =>
-              d.id === dsId
-                ? { ...d, name: meta.name, recordCount: d.recordCount + tagged.length, qualityScore: qr.qualityScore }
-                : d
-            )
-          );
-
-          // Persist up to 50 records per batch in Firestore (respects free-tier quota safely)
-          if (firebaseUser && firebaseUser.emailVerified) {
-            const batch = writeBatch(db);
-            const slice = tagged.slice(0, 50);
-            for (const r of slice) {
-              const safeId = r.id.replace(/[^a-zA-Z0-9_-]/g, '_');
-              batch.set(doc(db, 'datasets', dsId, 'records', safeId), {
-                id: safeId,
-                datasetId: dsId,
-                customerId: r.customerId.slice(0, 80),
-                meterId: r.meterId.slice(0, 80),
-                providerId: r.providerId.slice(0, 80),
-                providerType: r.providerType,
-                province: r.province.slice(0, 80),
-                district: r.district.slice(0, 80),
-                neighborhood: r.neighborhood.slice(0, 120),
-                measurementDate: r.measurementDate.slice(0, 20),
-                measurementTime: r.measurementTime.slice(0, 16),
-                consumptionKwh: r.consumptionKwh,
-                supplyHours: r.supplyHours,
-                interruptionHours: r.interruptionHours,
-                customerCategory: r.customerCategory,
-                tariff: r.tariff,
-                temperature: r.temperature,
-                humidity: r.humidity,
-                season: r.season,
-                weekday: r.weekday,
-                isHoliday: r.isHoliday,
-                ownerId: firebaseUser.uid,
-                createdAt: serverTimestamp(),
-              });
-            }
-            batch.update(doc(db, 'datasets', dsId), {
-              recordCount: tagged.length,
-              qualityScore: qr.qualityScore,
-              updatedAt: serverTimestamp(),
-            });
-            await batch.commit();
-          }
+          setRealDatasets((prev) => prev.map((d) => d.id === dsId ? { ...d, name: meta.name, recordCount: d.recordCount + tagged.length, qualityScore: qr.qualityScore } : d));
+          await updateDoc(doc(db, 'datasets', dsId), { recordCount: tagged.length, qualityScore: qr.qualityScore, updatedAt: serverTimestamp() });
         }
-
-        setImportHistory((prev) => [
-          {
-            id: `hist_${Date.now()}`,
-            datasetId: activeDatasetId || DEMO_DATASET_META.id,
-            fileName: meta.fileName,
-            sourceType: meta.sourceType,
-            totalRows: rows.length,
-            acceptedRows: qr.validRecords,
-            flaggedRows: rows.length - qr.validRecords,
-            qualityScore: qr.qualityScore,
-            timestamp: new Date().toISOString(),
-            actor: firebaseUser?.email ?? 'trial-session',
-          },
-          ...prev,
-        ]);
+        setImportHistory((prev) => [{
+          id: `hist_${Date.now()}`, datasetId: tier === 'tier1_demo' ? DEMO_DATASET_META.id : activeDatasetId,
+          fileName: meta.fileName, sourceType: meta.sourceType, totalRows: rows.length,
+          acceptedRows: qr.validRecords, flaggedRows: rows.length - qr.validRecords,
+          qualityScore: qr.qualityScore, timestamp: new Date().toISOString(),
+          actor: firebaseUser?.email ?? 'trial-session',
+        }, ...prev]);
         logAction('import_bulk', 'dataset', meta.fileName);
-        showToast(
-          'success',
-          language === 'ar'
-            ? `تم استيراد ${rows.length} سجل بنجاح (درجة الجودة: ${qr.qualityScore}%).`
-            : `Imported ${rows.length} records (Quality Score: ${qr.qualityScore}%).`
-        );
+        showToast('success', language === 'ar' ? `تم استيراد ${rows.length} سجل (جودة البيانات: ${qr.qualityScore}%).` : `Imported ${rows.length} records (quality: ${qr.qualityScore}%).`);
       } catch (err) {
         showToast('error', (err as Error).message);
       } finally {
@@ -895,6 +822,54 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setIsBusy(true);
       try {
         const dsId = tier === 'tier1_demo' ? DEMO_DATASET_META.id : activeDatasetId || `ds_${Date.now()}`;
+        if (tier !== 'tier1_demo') {
+          if (!firebaseUser) throw new Error(language === 'ar' ? 'يرجى تسجيل الدخول لتدريب النماذج الفعلية.' : 'Sign in to train production models.');
+          const queued = await queueEnergyTraining(firebaseUser, dsId, {
+            algorithm: params.algorithm,
+            test_ratio: Math.max(0.1, Math.min(0.45, 1 - params.trainRatio)),
+            n_estimators: params.nEstimators,
+            max_depth: params.maxDepth,
+            learning_rate: params.learningRate,
+          });
+          let status = await getEnergyTraining(firebaseUser, queued.id);
+          const deadline = Date.now() + 10 * 60 * 1000;
+          while (status.status === 'queued' || status.status === 'running') {
+            if (Date.now() > deadline) throw new Error(language === 'ar' ? 'انتهت مهلة انتظار التدريب. تحقق من حالة المهمة لاحقاً.' : 'Training timed out. Check the job status later.');
+            await new Promise((resolve) => setTimeout(resolve, 2000));
+            status = await getEnergyTraining(firebaseUser, queued.id);
+          }
+          if (status.status !== 'completed' || !status.result) throw new Error(status.error || 'Python ML training failed.');
+          const result = status.result as any;
+          const metrics = result.metrics ?? { mae: 0, mse: 0, rmse: 0, mape: 0, r2: 0, zero_skipped_count: 0 };
+          const model: TrainedModel = {
+            id: queued.id,
+            datasetId: dsId,
+            algorithm: params.algorithm,
+            modelVersion: `python-${queued.id.slice(0, 8)}`,
+            tier,
+            hyperparameters: { nEstimators: params.nEstimators ?? 200, maxDepth: params.maxDepth ?? 8, learningRate: params.learningRate ?? 0.05 },
+            trainPeriod: `${result.train_start ?? '-'} — ${result.train_end ?? '-'}`,
+            valPeriod: 'Not separately evaluated',
+            testPeriod: `${result.test_start ?? '-'} — ${result.test_end ?? '-'}`,
+            trainCount: Number(result.train_count ?? 0),
+            valCount: 0,
+            testCount: Number(result.test_count ?? 0),
+            metrics: { mae: Number(metrics.mae ?? 0), mse: Number(metrics.mse ?? 0), rmse: Number(metrics.rmse ?? 0), mape: Number(metrics.mape ?? 0), r2: Number(metrics.r2 ?? 0), zeroSkippedCount: Number(metrics.zero_skipped_count ?? 0) },
+            valMetrics: { mae: Number(metrics.mae ?? 0), mse: Number(metrics.mse ?? 0), rmse: Number(metrics.rmse ?? 0), mape: Number(metrics.mape ?? 0), r2: Number(metrics.r2 ?? 0), zeroSkippedCount: Number(metrics.zero_skipped_count ?? 0) },
+            featureImportance: Array.isArray(result.feature_importance) ? result.feature_importance.map((item: any) => ({ feature: String(item.feature), labelAr: String(item.feature), labelEn: String(item.feature), importance: Number(item.importance) })) : [],
+            testPredictions: [],
+            trainedAt: new Date().toISOString(),
+            artifactRef: status.artifact_uri ?? '',
+            residualStd: Number(result.residual_std ?? 0),
+            featureNames: Array.isArray(result.feature_names) ? result.feature_names : [],
+            notes: params.notes,
+          };
+          setRealModels((prev) => [model, ...prev]);
+          setSelectedModelId(model.id);
+          logAction('train_model_python', 'experiment', model.id);
+          showToast('success', language === 'ar' ? `اكتمل تدريب ${params.algorithm} عبر Python ML — RMSE=${model.metrics.rmse.toFixed(3)}` : `Python ML training completed — RMSE=${model.metrics.rmse.toFixed(3)}`);
+          return model;
+        }
         const model = trainModelPipeline(records, { ...params, datasetId: dsId, tier });
 
         if (tier === 'tier1_demo') {
@@ -940,25 +915,71 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const runForecast = useCallback(
-    (horizon: ForecastHorizon, scope: ForecastTargetScope, targetValue: string, modelId?: string) => {
-      const targetModel =
-        models.find((m) => m.id === (modelId || selectedModelId)) ?? bestModel ?? models[0];
+    async (horizon: ForecastHorizon, scope: ForecastTargetScope, targetValue: string, modelId?: string) => {
+      const targetModel = models.find((m) => m.id === (modelId || selectedModelId)) ?? bestModel ?? models[0];
       if (!targetModel || records.length === 0) {
-        showToast(
-          'error',
-          language === 'ar'
-            ? 'يرجى تدريب نموذج واحد على الأقل وتوفر بيانات استهلاك قبل التنبؤ.'
-            : 'Please train at least one model with available data before forecasting.'
-        );
+        showToast('error', language === 'ar' ? 'يرجى تدريب نموذج واحد على الأقل وتوفر بيانات استهلاك قبل التنبؤ.' : 'Please train at least one model with available data before forecasting.');
         return null;
       }
-      const res = generateForecast({ model: targetModel, records, horizon, scope, targetValue });
-      if (tier === 'tier1_demo') setDemoForecast(res);
-      else setRealForecast(res);
-      logAction('run_forecast', 'forecast', `${targetModel.algorithm}_${horizon}`);
-      return res;
+      if (tier === 'tier1_demo') {
+        const res = generateForecast({ model: targetModel, records, horizon, scope, targetValue });
+        setDemoForecast(res);
+        logAction('run_forecast', 'forecast', `${targetModel.algorithm}_${horizon}`);
+        return res;
+      }
+      if (!firebaseUser) {
+        showToast('error', language === 'ar' ? 'يرجى تسجيل الدخول لإجراء التنبؤ الفعلي.' : 'Sign in to run operational forecasts.');
+        return null;
+      }
+      if (targetModel.artifactRef.startsWith('firestore/')) {
+        showToast('error', language === 'ar' ? 'هذا نموذج قديم محفوظ في Firebase. أعد تدريبه باستخدام محرك Python ML قبل التنبؤ.' : 'This is a legacy Firebase model. Retrain it with the Python ML engine before forecasting.');
+        return null;
+      }
+      const hours: Record<ForecastHorizon, number> = { '24h': 24, '48h': 48, '7d': 168, '30d': 720, '3m': 2160, '6m': 4320, '12m': 8760 };
+      setIsBusy(true);
+      try {
+        const response = await requestEnergyForecast(firebaseUser, {
+          training_run_id: targetModel.id,
+          horizon_hours: hours[horizon],
+          scope,
+          target_value: targetValue,
+        });
+        const values = response.points.map((p, index) => ({
+          step: index + 1,
+          label: new Date(p.timestamp).toLocaleString(language === 'ar' ? 'ar-IQ' : 'en-US'),
+          predicted: p.predicted_kwh,
+          lower: p.lower_kwh,
+          upper: p.upper_kwh,
+        }));
+        const nums = values.map((p) => p.predicted);
+        const total = nums.reduce((sum, value) => sum + value, 0);
+        const res: ForecastResult = {
+          id: response.id,
+          modelId: targetModel.id,
+          algorithm: targetModel.algorithm,
+          horizon,
+          scope,
+          targetValue,
+          points: values,
+          totalExpectedKwh: total,
+          peakDemandKwh: Math.max(...nums),
+          minDemandKwh: Math.min(...nums),
+          avgDemandKwh: total / Math.max(1, nums.length),
+          metrics: targetModel.metrics,
+          uncertaintyNoteAr: 'نطاقات التنبؤ مشتقة من تباين أخطاء الاختبار للنموذج؛ وقد تتسع عدم اليقينية مع زيادة الأفق.',
+          uncertaintyNoteEn: 'Prediction intervals are derived from test residual variation; uncertainty generally grows with forecast horizon.',
+        };
+        setRealForecast(res);
+        logAction('run_forecast_python', 'forecast', `${targetModel.algorithm}_${horizon}`);
+        return res;
+      } catch (err) {
+        showToast('error', (err as Error).message);
+        return null;
+      } finally {
+        setIsBusy(false);
+      }
     },
-    [models, selectedModelId, bestModel, records, tier, logAction, showToast, language]
+    [models, selectedModelId, bestModel, records, tier, firebaseUser, logAction, showToast, language]
   );
 
   const saveResearchProject = useCallback(

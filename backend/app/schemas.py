@@ -44,3 +44,5 @@ class TrainingOut(BaseModel):
 class ForecastIn(BaseModel):
     training_run_id: str
     horizon_hours: int = Field(default=24, ge=1, le=8760)
+    scope: str = Field(default="all", pattern="^(all|province|district|neighborhood|customer|meter)$")
+    target_value: str = ""

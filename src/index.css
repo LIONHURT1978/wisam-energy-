@@ -1,0 +1,35 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "IBM Plex Sans Arabic", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  --color-navy-950: #06131d;
+  --color-navy-900: #0b1e2d;
+  --color-navy-800: #132d42;
+  --color-navy-700: #1e3f5a;
+}
+
+@layer base {
+  html {
+    font-family: "IBM Plex Sans Arabic", ui-sans-serif, system-ui, sans-serif;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Crisp print styling for Arabic RTL PDF reports */
+  @media print {
+    body {
+      background: #ffffff !important;
+      color: #0f172a !important;
+    }
+    .no-print {
+      display: none !important;
+    }
+    .print-only {
+      display: block !important;
+    }
+  }
+}

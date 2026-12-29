@@ -1,0 +1,212 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Authenticated platform user profile with RBAC role and optional organization scope.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "role": {
+          "type": "string",
+          "enum": ["super_admin", "system_admin", "researcher", "energy_analyst", "data_entry", "provider_manager", "viewer"]
+        },
+        "organizationId": { "type": "string", "maxLength": 128 },
+        "active": { "type": "boolean" },
+        "preferredLanguage": { "type": "string", "enum": ["ar", "en"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "role", "active", "preferredLanguage", "createdAt", "updatedAt"]
+    },
+    "Organization": {
+      "title": "Organization",
+      "description": "Independent tenant organization for Tier 3 institutional electricity providers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nameAr": { "type": "string", "maxLength": 160 },
+        "nameEn": { "type": "string", "maxLength": 160 },
+        "providerType": {
+          "type": "string",
+          "enum": ["government", "private_generator", "private_company", "solar", "alternative"]
+        },
+        "province": { "type": "string", "maxLength": 80 },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "nameAr", "nameEn", "providerType", "province", "ownerId", "createdAt", "updatedAt"]
+    },
+    "Dataset": {
+      "title": "Electricity Dataset",
+      "description": "Metadata and quality summary for an uploaded or manually curated electricity consumption dataset.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 180 },
+        "tier": { "type": "string", "enum": ["tier1_demo", "tier2_research", "tier3_enterprise"] },
+        "sourceType": { "type": "string", "enum": ["manual", "csv", "xlsx", "demo"] },
+        "recordCount": { "type": "number" },
+        "qualityScore": { "type": "number" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organizationId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "tier", "sourceType", "recordCount", "qualityScore", "ownerId", "createdAt", "updatedAt"]
+    },
+    "ConsumptionRecord": {
+      "title": "Consumption Record",
+      "description": "Single electricity meter consumption measurement belonging to a dataset.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "datasetId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "maxLength": 80 },
+        "meterId": { "type": "string", "maxLength": 80 },
+        "providerId": { "type": "string", "maxLength": 80 },
+        "providerType": {
+          "type": "string",
+          "enum": ["government", "private_generator", "private_company", "solar", "alternative"]
+        },
+        "province": { "type": "string", "maxLength": 80 },
+        "district": { "type": "string", "maxLength": 80 },
+        "neighborhood": { "type": "string", "maxLength": 120 },
+        "measurementDate": { "type": "string", "maxLength": 20 },
+        "measurementTime": { "type": "string", "maxLength": 16 },
+        "consumptionKwh": { "type": "number" },
+        "supplyHours": { "type": "number" },
+        "interruptionHours": { "type": "number" },
+        "customerCategory": { "type": "string", "maxLength": 40 },
+        "tariff": { "type": "number" },
+        "temperature": { "type": "number" },
+        "humidity": { "type": "number" },
+        "season": { "type": "string", "maxLength": 24 },
+        "weekday": { "type": "string", "maxLength": 24 },
+        "isHoliday": { "type": "boolean" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "datasetId", "customerId", "meterId", "providerId", "providerType", "province", "measurementDate", "measurementTime", "consumptionKwh", "supplyHours", "interruptionHours", "customerCategory", "tariff", "temperature", "humidity", "ownerId", "createdAt"]
+    },
+    "ModelExperiment": {
+      "title": "Model Experiment",
+      "description": "Persisted ML training experiment with algorithm, hyperparameters, chronological periods, and evaluation metrics.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "datasetId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "algorithm": { "type": "string", "enum": ["random_forest", "xgboost", "linear_regression"] },
+        "modelVersion": { "type": "string", "maxLength": 40 },
+        "mae": { "type": "number" },
+        "mse": { "type": "number" },
+        "rmse": { "type": "number" },
+        "mape": { "type": "number" },
+        "r2": { "type": "number" },
+        "tier": { "type": "string", "enum": ["tier1_demo", "tier2_research", "tier3_enterprise"] },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "datasetId", "algorithm", "modelVersion", "mae", "mse", "rmse", "mape", "r2", "tier", "ownerId", "createdAt"]
+    },
+    "ResearchProject": {
+      "title": "Research Project",
+      "description": "Academic research project with hypotheses, selected models, conclusions, and verified references.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 240 },
+        "objectives": { "type": "string", "maxLength": 2000 },
+        "questions": { "type": "string", "maxLength": 2000 },
+        "hypotheses": { "type": "string", "maxLength": 2000 },
+        "conclusions": { "type": "string", "maxLength": 3000 },
+        "language": { "type": "string", "enum": ["ar", "en"] },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "objectives", "language", "ownerId", "createdAt", "updatedAt"]
+    },
+    "AlertEvent": {
+      "title": "Alert Event",
+      "description": "System-generated or analyst-recorded alert triggered by consumption, quality, or model drift thresholds.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "severity": { "type": "string", "enum": ["info", "warning", "critical"] },
+        "category": { "type": "string", "maxLength": 60 },
+        "messageAr": { "type": "string", "maxLength": 400 },
+        "messageEn": { "type": "string", "maxLength": 400 },
+        "resolved": { "type": "boolean" },
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "severity", "category", "messageAr", "messageEn", "resolved", "ownerId", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "Audit Log",
+      "description": "Immutable audit record of platform actions for institutional accountability.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": { "type": "string", "maxLength": 120 },
+        "targetType": { "type": "string", "maxLength": 60 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "tier": { "type": "string", "enum": ["tier1_demo", "tier2_research", "tier3_enterprise"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "actorUid", "action", "targetType", "tier", "createdAt"]
+    },
+    "AdminRegistry": {
+      "title": "Admin Registry",
+      "description": "Trusted server/admin UID marker document.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "grantedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner- or admin-readable user profile containing PII email and role."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRegistry" },
+      "description": "Admin UID registry used by security rules for privileged governance."
+    },
+    "/organizations/{orgId}": {
+      "schema": { "$ref": "#/entities/Organization" },
+      "description": "Tier 3 multi-tenant energy provider organizations."
+    },
+    "/datasets/{datasetId}": {
+      "schema": { "$ref": "#/entities/Dataset" },
+      "description": "Electricity consumption datasets with provenance metadata."
+    },
+    "/datasets/{datasetId}/records/{recordId}": {
+      "schema": { "$ref": "#/entities/ConsumptionRecord" },
+      "description": "Individual meter readings nested under their parent dataset."
+    },
+    "/experiments/{experimentId}": {
+      "schema": { "$ref": "#/entities/ModelExperiment" },
+      "description": "ML training experiment runs and chronological evaluation metrics."
+    },
+    "/research_projects/{projectId}": {
+      "schema": { "$ref": "#/entities/ResearchProject" },
+      "description": "Scientific research laboratory projects and verified references."
+    },
+    "/alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/AlertEvent" },
+      "description": "Threshold alerts and notification history."
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable activity and security audit logs."
+    }
+  }
+}

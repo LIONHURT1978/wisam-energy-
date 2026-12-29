@@ -1,0 +1,388 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'iipswisam@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidRole(role) {
+      return role in [
+        'super_admin',
+        'system_admin',
+        'researcher',
+        'energy_analyst',
+        'data_entry',
+        'provider_manager',
+        'viewer'
+      ];
+    }
+
+    function isSafeSelfRole(role) {
+      return role in ['viewer', 'researcher'];
+    }
+
+    function isValidTier(tier) {
+      return tier in ['tier1_demo', 'tier2_research', 'tier3_enterprise'];
+    }
+
+    function isValidProviderType(pt) {
+      return pt in ['government', 'private_generator', 'private_company', 'solar', 'alternative'];
+    }
+
+    // 3. Entity Validation Blueprints (no existing()/diff() inside helpers)
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'active', 'preferredLanguage', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'email', 'role', 'organizationId', 'active', 'preferredLanguage', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 180)) &&
+        isValidRole(data.role) &&
+        (!('organizationId' in data) || (data.organizationId is string && data.organizationId.size() <= 128)) &&
+        data.active is bool &&
+        data.preferredLanguage in ['ar', 'en'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOrganization(data) {
+      return data.keys().hasAll(['id', 'nameAr', 'nameEn', 'providerType', 'province', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'nameAr', 'nameEn', 'providerType', 'province', 'ownerId', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.nameAr is string && data.nameAr.size() >= 1 && data.nameAr.size() <= 160 &&
+        data.nameEn is string && data.nameEn.size() >= 1 && data.nameEn.size() <= 160 &&
+        isValidProviderType(data.providerType) &&
+        data.province is string && data.province.size() >= 1 && data.province.size() <= 80 &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDataset(data) {
+      return data.keys().hasAll(['id', 'name', 'tier', 'sourceType', 'recordCount', 'qualityScore', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'tier', 'sourceType', 'recordCount', 'qualityScore', 'ownerId', 'organizationId', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 180 &&
+        isValidTier(data.tier) &&
+        data.sourceType in ['manual', 'csv', 'xlsx', 'demo'] &&
+        data.recordCount is number && data.recordCount >= 0 && data.recordCount <= 1000000 &&
+        data.qualityScore is number && data.qualityScore >= 0 && data.qualityScore <= 100 &&
+        isValidId(data.ownerId) &&
+        (!('organizationId' in data) || (data.organizationId is string && data.organizationId.size() <= 128)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidConsumptionRecord(data) {
+      return data.keys().hasAll(['id', 'datasetId', 'customerId', 'meterId', 'providerId', 'providerType', 'province', 'measurementDate', 'measurementTime', 'consumptionKwh', 'supplyHours', 'interruptionHours', 'customerCategory', 'tariff', 'temperature', 'humidity', 'ownerId', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'datasetId', 'customerId', 'meterId', 'providerId', 'providerType', 'province', 'district', 'neighborhood', 'measurementDate', 'measurementTime', 'consumptionKwh', 'supplyHours', 'interruptionHours', 'customerCategory', 'tariff', 'temperature', 'humidity', 'season', 'weekday', 'isHoliday', 'householdPopulation', 'commercialActivity', 'generatorConsumption', 'solarGeneration', 'batteryStorage', 'electricityAvailability', 'providerSwitching', 'ownerId', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.datasetId) &&
+        data.customerId is string && data.customerId.size() <= 80 &&
+        data.meterId is string && data.meterId.size() <= 80 &&
+        data.providerId is string && data.providerId.size() <= 80 &&
+        isValidProviderType(data.providerType) &&
+        data.province is string && data.province.size() <= 80 &&
+        (!('district' in data) || (data.district is string && data.district.size() <= 80)) &&
+        (!('neighborhood' in data) || (data.neighborhood is string && data.neighborhood.size() <= 120)) &&
+        data.measurementDate is string && data.measurementDate.size() <= 20 &&
+        data.measurementTime is string && data.measurementTime.size() <= 16 &&
+        data.consumptionKwh is number &&
+        data.supplyHours is number &&
+        data.interruptionHours is number &&
+        data.customerCategory is string && data.customerCategory.size() <= 40 &&
+        data.tariff is number &&
+        data.temperature is number &&
+        data.humidity is number &&
+        (!('season' in data) || (data.season is string && data.season.size() <= 24)) &&
+        (!('weekday' in data) || (data.weekday is string && data.weekday.size() <= 24)) &&
+        (!('isHoliday' in data) || data.isHoliday is bool) &&
+        (!('householdPopulation' in data) || data.householdPopulation is number) &&
+        (!('commercialActivity' in data) || (data.commercialActivity is string && data.commercialActivity.size() <= 60)) &&
+        (!('generatorConsumption' in data) || data.generatorConsumption is number) &&
+        (!('solarGeneration' in data) || data.solarGeneration is number) &&
+        (!('batteryStorage' in data) || data.batteryStorage is number) &&
+        (!('electricityAvailability' in data) || data.electricityAvailability is number) &&
+        (!('providerSwitching' in data) || data.providerSwitching is bool) &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidExperiment(data) {
+      return data.keys().hasAll(['id', 'datasetId', 'algorithm', 'modelVersion', 'mae', 'mse', 'rmse', 'mape', 'r2', 'tier', 'ownerId', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'datasetId', 'algorithm', 'modelVersion', 'mae', 'mse', 'rmse', 'mape', 'r2', 'tier', 'ownerId', 'trainPeriod', 'valPeriod', 'testPeriod', 'notes', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.datasetId) &&
+        data.algorithm in ['random_forest', 'xgboost', 'linear_regression'] &&
+        data.modelVersion is string && data.modelVersion.size() >= 1 && data.modelVersion.size() <= 40 &&
+        data.mae is number && data.mse is number && data.rmse is number && data.mape is number && data.r2 is number &&
+        isValidTier(data.tier) &&
+        (!('trainPeriod' in data) || (data.trainPeriod is string && data.trainPeriod.size() <= 100)) &&
+        (!('valPeriod' in data) || (data.valPeriod is string && data.valPeriod.size() <= 100)) &&
+        (!('testPeriod' in data) || (data.testPeriod is string && data.testPeriod.size() <= 100)) &&
+        (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000)) &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidResearchProject(data) {
+      return data.keys().hasAll(['id', 'title', 'objectives', 'language', 'ownerId', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'title', 'objectives', 'questions', 'hypotheses', 'conclusions', 'referencesText', 'language', 'ownerId', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 240 &&
+        data.objectives is string && data.objectives.size() <= 2000 &&
+        (!('questions' in data) || (data.questions is string && data.questions.size() <= 2000)) &&
+        (!('hypotheses' in data) || (data.hypotheses is string && data.hypotheses.size() <= 2000)) &&
+        (!('conclusions' in data) || (data.conclusions is string && data.conclusions.size() <= 3000)) &&
+        (!('referencesText' in data) || (data.referencesText is string && data.referencesText.size() <= 4000)) &&
+        data.language in ['ar', 'en'] &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAlertEvent(data) {
+      return data.keys().hasAll(['id', 'severity', 'category', 'messageAr', 'messageEn', 'resolved', 'ownerId', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'severity', 'category', 'messageAr', 'messageEn', 'resolved', 'ownerId', 'createdAt']) &&
+        isValidId(data.id) &&
+        data.severity in ['info', 'warning', 'critical'] &&
+        data.category is string && data.category.size() <= 60 &&
+        data.messageAr is string && data.messageAr.size() <= 400 &&
+        data.messageEn is string && data.messageEn.size() <= 400 &&
+        data.resolved is bool &&
+        isValidId(data.ownerId) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['id', 'actorUid', 'action', 'targetType', 'tier', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'actorUid', 'action', 'targetType', 'targetId', 'tier', 'createdAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.actorUid) &&
+        data.action is string && data.action.size() <= 120 &&
+        data.targetType is string && data.targetType.size() <= 60 &&
+        (!('targetId' in data) || (data.targetId is string && data.targetId.size() <= 128)) &&
+        isValidTier(data.tier) &&
+        data.createdAt is timestamp;
+    }
+
+    // 4. Collection Rules
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if isValidId(adminId) && isAdmin();
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || isSafeSelfRole(incoming().role));
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'preferredLanguage', 'updatedAt']))
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    match /organizations/{orgId} {
+      allow get: if isValidId(orgId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() &&
+        isValidId(orgId) &&
+        isValidOrganization(incoming()) &&
+        incoming().id == orgId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(orgId) &&
+        isValidOrganization(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['nameAr', 'nameEn', 'providerType', 'province', 'updatedAt']))
+        );
+      allow delete: if isValidId(orgId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /datasets/{datasetId} {
+      allow get: if isValidId(datasetId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() &&
+        isValidId(datasetId) &&
+        isValidDataset(incoming()) &&
+        incoming().id == datasetId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(datasetId) &&
+        isValidDataset(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'recordCount', 'qualityScore', 'updatedAt']))
+        );
+      allow delete: if isValidId(datasetId) && (existing().ownerId == request.auth.uid || isAdmin());
+
+      match /records/{recordId} {
+        allow get: if isValidId(datasetId) && isValidId(recordId) && isSignedIn() && (
+          existing().ownerId == request.auth.uid || isAdmin()
+        );
+        allow list: if isValidId(datasetId) && isSignedIn() && (
+          existing().ownerId == request.auth.uid || isAdmin()
+        );
+        allow create: if isVerified() &&
+          isValidId(datasetId) &&
+          isValidId(recordId) &&
+          isValidConsumptionRecord(incoming()) &&
+          incoming().id == recordId &&
+          incoming().datasetId == datasetId &&
+          incoming().ownerId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/datasets/$(datasetId)) &&
+          (get(/databases/$(database)/documents/datasets/$(datasetId)).data.ownerId == request.auth.uid || isAdmin());
+        allow update: if isVerified() &&
+          isValidId(datasetId) &&
+          isValidId(recordId) &&
+          isValidConsumptionRecord(incoming()) &&
+          incoming().id == existing().id &&
+          incoming().datasetId == existing().datasetId &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt && (
+            isAdmin() ||
+            (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+              'consumptionKwh', 'supplyHours', 'interruptionHours', 'tariff', 'temperature', 'humidity', 'customerCategory', 'district', 'neighborhood'
+            ]))
+          );
+        allow delete: if isValidId(datasetId) && isValidId(recordId) && (existing().ownerId == request.auth.uid || isAdmin());
+      }
+    }
+
+    match /experiments/{experimentId} {
+      allow get: if isValidId(experimentId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() &&
+        isValidId(experimentId) &&
+        isValidExperiment(incoming()) &&
+        incoming().id == experimentId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(experimentId) &&
+        isValidExperiment(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        (isAdmin() || (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['notes'])));
+      allow delete: if isValidId(experimentId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /research_projects/{projectId} {
+      allow get: if isValidId(projectId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() &&
+        isValidId(projectId) &&
+        isValidResearchProject(incoming()) &&
+        incoming().id == projectId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(projectId) &&
+        isValidResearchProject(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'objectives', 'questions', 'hypotheses', 'conclusions', 'referencesText', 'language', 'updatedAt'
+          ]))
+        );
+      allow delete: if isValidId(projectId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /alerts/{alertId} {
+      allow get: if isValidId(alertId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() &&
+        isValidId(alertId) &&
+        isValidAlertEvent(incoming()) &&
+        incoming().id == alertId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isVerified() &&
+        isValidId(alertId) &&
+        isValidAlertEvent(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['resolved']))
+        );
+      allow delete: if isValidId(alertId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /audit_logs/{logId} {
+      allow get: if isValidId(logId) && isSignedIn() && (existing().actorUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().actorUid == request.auth.uid || isAdmin());
+      allow create: if isVerified() &&
+        isValidId(logId) &&
+        isValidAuditLog(incoming()) &&
+        incoming().id == logId &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

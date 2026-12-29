@@ -1,0 +1,6 @@
+{
+  "name": "WISAM ENERGY AI",
+  "description": "Intelligent Electricity Demand Forecasting, Energy Analytics & Provider Competition Intelligence Platform for Iraq — نتنبأ باستهلاك الطاقة غداً بذكاء اليوم.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

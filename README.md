@@ -49,6 +49,10 @@ Render supplies \`DATABASE_URL\` from the managed PostgreSQL resource and \`VITE
 6. Training uses hourly aggregate load, lag features (1, 24 and 168 hours), chronological holdout testing, and MAE/MSE/RMSE/MAPE/R² metrics.
 7. Forecasts are model-based estimates, not measured grid telemetry. Use real, quality-checked data for scientific conclusions.
 
+## Integration status
+
+The backend foundation is merged into `main`. Operational manual record CRUD, Python model training/history, and model-based forecasting are connected to the FastAPI service. Some dataset and bulk-import workflows and other application data still use Firebase/Firestore; the PostgreSQL migration is not yet complete across every module. See `render-deploy.md` before production deployment.
+
 ## API documentation
 
 After deployment, open \`https://YOUR-API-HOST/docs\` for the interactive OpenAPI documentation and \`/health\` for service health.
